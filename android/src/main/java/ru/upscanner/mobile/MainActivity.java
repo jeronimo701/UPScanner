@@ -10,7 +10,6 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import com.google.zxing.integration.android.IntentIntegrator;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import org.json.JSONObject;
 import java.io.*;
@@ -23,7 +22,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 11, EXPORT = 12;
+    private static final int PICK = 11, EXPORT = 12, CAMERA_PERMISSION = 13;
+    private ScannerDialog scannerDialog;
+    private String currentTheme = "light";
     private static final String XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final String XLS_TYPE = "application/vnd.ms-excel";
     private StateStore store;
@@ -122,6 +123,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface public void setTheme(String theme) {
             runOnUiThread(() -> {
+                currentTheme = theme;
                 int color = switch (theme) {
                     case "amoled" -> Color.BLACK;
                     case "dark" -> Color.rgb(16, 22, 20);
@@ -135,9 +137,7 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void scan() {
-            runOnUiThread(() -> new IntentIntegrator(MainActivity.this)
-                .setPrompt("Наведите камеру на штрихкод").setOrientationLocked(false)
-                .setBeepEnabled(false).initiateScan());
+            runOnUiThread(() -> openScanner());
         }
 
         @JavascriptInterface public void pick() {
@@ -167,11 +167,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        var scan = IntentIntegrator.parseActivityResult(request, result, data);
-        if (scan != null) {
-            if (scan.getContents() != null) emit("scan", scan.getContents());
-            return;
-        }
         if (request == EXPORT) {
             if (result != RESULT_OK || data == null) {
                 deleteFile("pending-export.csv");
@@ -241,7 +236,42 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void openScanner() {
+        if (isFinishing() || isDestroyed() || (scannerDialog != null && scannerDialog.isShowing())) return;
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CAMERA_PERMISSION);
+            return;
+        }
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(web.getWindowToken(), 0);
+        scannerDialog = new ScannerDialog(this, currentTheme,
+            value -> emit("scan", value), message -> emit("error", message));
+        scannerDialog.setOnDismissListener(dialog -> scannerDialog = null);
+        scannerDialog.show();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        if (request != CAMERA_PERMISSION) return;
+        if (grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            openScanner();
+        } else {
+            emit("error", "Разрешите доступ к камере в настройках Android, чтобы сканировать штрихкоды.");
+        }
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (scannerDialog != null) scannerDialog.fitWindow();
+    }
+
+    @Override protected void onPause() {
+        if (scannerDialog != null) scannerDialog.dismiss();
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        if (scannerDialog != null) scannerDialog.dismiss();
         worker.shutdown();
         web.destroy();
         super.onDestroy();

@@ -93,6 +93,24 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       }));
       assert.ok(sizes.page <= viewport.width && sizes.viewport === viewport.width && sizes.offset === 0, JSON.stringify(sizes));
       assert.deepEqual(errors, []);
+      await page.locator('#newProject').click();
+      await page.getByRole('textbox', {name: 'Название проекта'}).fill('Сбор');
+      await page.getByRole('radio', {name: 'Сбор штрихкодов без накладной'}).check();
+      await page.getByRole('button', {name: 'Создать'}).click();
+      assert.equal(await page.locator('#pick').isDisabled(), true);
+      for (const value of ['001234', '001234', 'AbC-123']) {
+        await code.fill(value);
+        await code.press('Enter');
+      }
+      assert.equal(await page.locator('.row').count(), 2);
+      assert.equal(await page.locator('[data-code="001234"] .amount').textContent(), '2');
+      assert.equal(await page.locator('#complete').textContent(), '3');
+      assert.equal(await page.locator('#issues').textContent(), '0');
+      await page.locator('#export').click();
+      assert.match(await page.evaluate(() => window.exported), /"001234";"";"";"2";"Записано"/);
+      await page.reload();
+      assert.equal(await page.locator('[data-code="AbC-123"] .amount').textContent(), '1');
+      assert.equal(await page.locator('[data-code="001234"] .amount').textContent(), '2');
       if (process.env.QA_SCREENSHOTS) {
         await page.screenshot({path: path.join(process.env.QA_SCREENSHOTS, 'browser-' + viewport.width + '.png')});
       }

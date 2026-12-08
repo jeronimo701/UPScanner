@@ -63,6 +63,7 @@ h1 { font-size: 21px; margin: 0; }
 main { max-width: 880px; margin: 0 auto; padding: 12px; }
 .controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .project select { width: 0; }
+.mode-label { margin: 0; color: var(--muted); font-size: 13px; }
 .project select, .scan input { flex: 1 1 0; min-width: 0; padding: 0 9px; }
 .solid { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
 .outline { background: transparent; }

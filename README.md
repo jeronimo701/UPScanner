@@ -4,7 +4,12 @@
 
 **Сверка оборудования по накладным и актам.** Загрузите документы, отсканируйте коды и сразу увидите, что собрано, чего не хватает и где есть расхождения.
 
-[Скачать Windows](https://github.com/jeronimo701/UPScanner/releases/download/release-2026-11-16/UPScanner-Setup-2026-11-16.exe) · [Скачать Android 1.3](https://github.com/jeronimo701/UPScanner/releases/download/release-2026-11-16/UPScanner-Android-1.3.apk) · [Что входит в выпуск](https://github.com/jeronimo701/UPScanner/releases/tag/release-2026-11-16)
+[Скачать Windows](https://github.com/jeronimo701/UPScanner/releases/download/release-2026-11-16/UPScanner-Setup-2026-11-16.exe) · [Скачать Android 1.4](https://github.com/jeronimo701/UPScanner/releases/download/android-v1.4/UPScanner-Android-1.4.apk) · [Обновление Android 1.4](https://github.com/jeronimo701/UPScanner/releases/tag/android-v1.4)
+
+## Что нового в Android 1.4
+
+- Сбор штрихкодов без накладной: новые коды добавляются, повторные увеличивают количество, результат выгружается в CSV. Ведущие нули и регистр сохраняются.
+- Сканирование камерой в окне поверх проверки: без принудительного поворота, с закрытием после чтения кода и отключением камеры при сворачивании.
 
 ## Возможности
 

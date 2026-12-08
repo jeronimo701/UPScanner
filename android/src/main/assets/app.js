@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const storageKey = 'upscanner.mobile.v1';
 const themes = {light: 'Светлая', dark: 'Тёмная', amoled: 'AMOLED'};
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
-const makeProject = name => ({ id: newId(), name, docs: [], scans: {}, defects: {}, missing: {} });
+const makeProject = (name, free = false) => ({ id: newId(), name, free, freeItems: [], docs: [], scans: {}, defects: {}, missing: {} });
 let state;
 const nativeStore = typeof window.Android?.loadState === 'function';
 let storageLoadFailed = false;
@@ -61,6 +61,9 @@ function applyTheme() {
 }
 function rowsFor(p = project()) {
   const rows = new Map();
+  if (p.free) for (const code of (p.freeItems || [])) {
+    rows.set(code, {code, qty: 0, name: '', refs: [], comments: [], free: true});
+  }
   for (const doc of p.docs) for (const item of doc.items) {
     if (!rows.has(item.code)) rows.set(item.code, { code: item.code, qty: 0, name: '', refs: [], comments: [] });
     const row = rows.get(item.code);
@@ -76,10 +79,10 @@ function rowsFor(p = project()) {
     const qty = +(r.qty.toFixed(6));
     const count = Object.hasOwn(p.scans, r.code) ? p.scans[r.code] : 0;
     const defect = Object.hasOwn(p.defects, r.code);
-    const done = !defect && !r.missing && count === qty;
-    const issue = defect || r.missing || count > qty;
+    const done = !r.free && !defect && !r.missing && count === qty;
+    const issue = defect || r.missing || (!r.free && count > qty);
     return {...r, qty, count, defect, done, issue,
-      status: defect ? 'Брак' : r.missing ? 'Нет в накладных' : done ? 'Готово' : count > qty ? 'Лишнее' : count ? 'Не всё' : 'Ждёт'};
+      status: defect ? 'Брак' : r.free ? 'Записано' : r.missing ? 'Нет в накладных' : done ? 'Готово' : count > qty ? 'Лишнее' : count ? 'Не всё' : 'Ждёт'};
   }).sort((a, b) => Number(a.done) - Number(b.done) || a.code.localeCompare(b.code, 'ru'));
 }
 function update(code, delta) {
@@ -90,7 +93,7 @@ function update(code, delta) {
   if (next) p.scans[code] = next;
   else delete p.scans[code];
   last = code;
-  if (save()) feedback(code + ' · ' + next + ' / ' + row.qty);
+  if (save()) feedback(code + ' · ' + next + (row.free ? '' : ' / ' + row.qty));
   render();
 }
 function toggleDefect(code) {
@@ -117,7 +120,14 @@ function render() {
   $('project').disabled = busy;
   $('projects').disabled = busy;
   $('newProject').disabled = busy;
-  $('pick').disabled = busy;
+  $('pick').disabled = busy || Boolean(p.free);
+  $('code').placeholder = p.free ? 'Штрихкод' : 'Код или название';
+  $('modeLabel').textContent = p.free ? 'Сбор штрихкодов · без накладной' : '';
+  $('modeLabel').hidden = !p.free;
+  $('complete').parentElement.querySelector('dt').textContent = p.free ? 'Всего штук' : 'Готово';
+  $('issues').parentElement.querySelector('dt').textContent = p.free ? 'Брак' : 'Расхождения';
+  document.querySelector('[data-filter="open"]').hidden = Boolean(p.free);
+  document.querySelector('[data-filter="issues"]').textContent = p.free ? 'Брак' : 'Расхождения';
   $('files').hidden = !p.docs.length;
   $('docCount').textContent = p.docs.length;
   $('docList').replaceChildren(...p.docs.map(d => {
@@ -130,14 +140,14 @@ function render() {
     return item;
   }));
   $('total').textContent = rows.length;
-  $('complete').textContent = rows.filter(r => r.done).length;
+  $('complete').textContent = p.free ? rows.reduce((sum, r) => sum + r.count, 0) : rows.filter(r => r.done).length;
   $('issues').textContent = rows.filter(r => r.issue).length;
   $('export').disabled = !rows.length;
   document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === filter)));
   const visible = rows.filter(r => filter === 'all' || (filter === 'open' ? !r.done : r.issue));
   $('rows').replaceChildren();
   if (!visible.length) {
-    $('rows').append(el('p', p.docs.length ? 'В этом списке нет позиций.' : 'Накладные не добавлены.', 'empty'));
+    $('rows').append(el('p', p.free ? 'Нет записанных штрихкодов.' : p.docs.length ? 'В этом списке нет позиций.' : 'Накладные не добавлены.', 'empty'));
     return;
   }
   const frag = document.createDocumentFragment();
@@ -159,7 +169,7 @@ function render() {
     minus.disabled = row.count <= (row.missing ? 1 : 0);
     minus.onclick = () => update(row.code, -1);
     plus.onclick = () => update(row.code, 1);
-    stepper.append(minus, el('span', row.count + ' / ' + row.qty, 'amount'), plus);
+    stepper.append(minus, el('span', row.count + (row.free ? '' : ' / ' + row.qty), 'amount'), plus);
     const defect = el('button', row.defect ? 'Снять брак' : 'Брак', 'defect');
     defect.setAttribute('aria-pressed', String(row.defect));
     defect.onclick = () => toggleDefect(row.code);
@@ -189,8 +199,16 @@ function applyScan(raw, source = 'manual') {
     text = text.slice(trimSize(state.scanner.trimStart), Math.max(0, text.length - trimSize(state.scanner.trimEnd)));
     if (!text.trim()) return feedback('После обрезки не осталось кода. Проверьте настройки сканера.', true);
   }
+  if (!text.trim() || $('modal').open) return;
+  if (project().free) {
+    const code = text.trim();
+    if (code.length > 512) return feedback('Код длиннее 512 символов.', true);
+    const p = project();
+    p.freeItems ||= [];
+    if (!p.freeItems.includes(code)) p.freeItems.push(code);
+    return update(code, 1);
+  }
   const code = text.trim().toUpperCase().replace(/^UP-/, 'УП-');
-  if (!code || $('modal').open) return;
   if (!project().docs.length) return feedback('Сначала добавьте накладную.', true);
   const rows = rowsFor();
   const exact = rows.find(r => r.code === code);
@@ -250,6 +268,18 @@ function editProject(entry = null) {
   input.maxLength = 80;
   const warning = el('p', '', 'form-error');
   warning.hidden = true;
+  const modes = el('fieldset', '', 'theme-options');
+  modes.append(el('legend', 'Режим проекта'));
+  for (const [value, label] of [['invoice', 'Сверка по накладным'], ['free', 'Сбор штрихкодов без накладной']]) {
+    const option = el('label', '', 'theme-option');
+    const radio = el('input');
+    radio.type = 'radio';
+    radio.name = 'projectMode';
+    radio.value = value;
+    radio.checked = value === 'invoice';
+    option.append(radio, el('span', label));
+    modes.append(option);
+  }
   const commit = () => {
     if (busy) return;
     const name = input.value.trim();
@@ -262,7 +292,7 @@ function editProject(entry = null) {
     }
     $('modal').close();
     if (!entry) {
-      const p = makeProject(name);
+      const p = makeProject(name, modes.querySelector('input:checked').value === 'free');
       state.projects.push(p);
       selectProject(p.id);
     } else {
@@ -272,6 +302,7 @@ function editProject(entry = null) {
     }
   };
   $('modalBody').append(input, warning);
+  if (!entry) $('modalBody').append(modes);
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
   action('Отмена', () => $('modal').close());
   action(entry ? 'Сохранить' : 'Создать', commit, 'solid');
@@ -291,7 +322,8 @@ function showProjects() {
       button.type = 'button';
       const selected = entry.id === current.id;
       button.setAttribute('aria-current', String(selected));
-      button.append(el('b', entry.name), el('small', (selected ? 'Текущий · ' : '') + 'Документов: ' + entry.docs.length));
+      button.append(el('b', entry.name), el('small', (selected ? 'Текущий · ' : '') +
+        (entry.free ? 'Сбор штрихкодов · кодов: ' + (entry.freeItems || []).length : 'Документов: ' + entry.docs.length)));
       button.onclick = () => { $('modal').close(); selectProject(entry.id); };
       list.append(button);
     }
@@ -356,6 +388,7 @@ function showSettings() {
   const steps = el('ol');
   for (const step of [
     'Откройте «Проекты» → «Новый проект», введите своё название и нажмите «Создать». Рядом с «Проекты» можно переключаться между проверками.',
+    'Для подсчёта без накладной создайте проект в режиме «Сбор штрихкодов». Каждый новый код добавляется, повторный увеличивает его количество. Список выгружается той же кнопкой отчёта.',
     'Добавьте PDF, XLS или XLSX через «Накладные». Из почты или Telegram отправьте сам файл через «Поделиться» → «UPScanner».',
     'Используйте камеру или введите код и нажмите «Ввод». Количество меняется кнопками «−» и «＋». Кнопка «Брак» отмечает позицию.',
     'Для отчёта нажмите значок выгрузки. Накладные и результаты сохраняются на этом устройстве; для завершённого проекта используйте «В архив».'
@@ -390,11 +423,14 @@ function showSettings() {
   reset.onclick = () => {
     if (busy) return;
     modal('Сбросить результаты?');
-    $('modalBody').textContent = '«' + project().name + '»: количество, брак и пересорт будут сброшены. Накладные останутся.';
+    $('modalBody').textContent = '«' + project().name + '»: ' + (project().free
+      ? 'собранные штрихкоды и их количество будут удалены.'
+      : 'количество, брак и пересорт будут сброшены. Накладные останутся.');
     action('Отмена', showSettings);
     action('Сбросить', () => {
       if (busy) return;
       Object.assign(project(), {scans: {}, defects: {}, missing: {}});
+      if (project().free) project().freeItems = [];
       last = '';
       $('modal').close();
       if (save()) feedback('Результаты сброшены');
@@ -418,7 +454,7 @@ $('pick').onclick = () => window.Android?.pick();
 $('camera').onclick = () => window.Android?.scan();
 $('export').onclick = () => {
   const table = [['Код', 'Оборудование', 'Нужно', 'Факт', 'Статус', 'Документы', 'Комментарий']];
-  for (const row of rowsFor()) table.push([row.code, row.name, row.qty, row.count, row.status, row.refs.join('; '), row.comments.join('; ')]);
+  for (const row of rowsFor()) table.push([row.code, row.name, row.free ? '' : row.qty, row.count, row.status, row.refs.join('; '), row.comments.join('; ')]);
   window.Android?.exportCsv('UPScanner.csv', table.map(line => line.map(csvCell).join(';')).join('\r\n'));
 };
 window.receive = (event, payload) => {
@@ -430,6 +466,7 @@ window.receive = (event, payload) => {
   if (event === 'import') {
     const doc = JSON.parse(payload);
     const p = project();
+    if (p.free) return feedback('Выбран сбор штрихкодов. Для импорта документа выберите проект «Сверка по накладным» и отправьте файл повторно.', true);
     if (p.docs.some(d => d.name === doc.name && JSON.stringify(d.items) === JSON.stringify(doc.items))) {
       feedback('Накладная уже добавлена: ' + doc.name);
       return;
